@@ -44,25 +44,27 @@ free_agent = Agent(
 # Check if API key is present for the paid example
 api_key = os.getenv("STRALE_API_KEY")
 
-enterprise_agent = Agent(
-    model=OpenAIChat(id="gpt-4o"),
-    tools=[
-        StraleTools(
-            api_key=api_key,
-            enable_validate_iban=False,
-            enable_validate_email=False,
-            enable_lookup_company=True,
-            enable_check_sanctions=True,
-        )
-    ],
-    description="You are an enterprise risk and KYB (Know Your Business) analyst.",
-    instructions=[
-        "Use the lookup_company tool to find company registry details.",
-        "Use the check_sanctions tool to run sanctions screenings for people or organizations.",
-        "Summarize registration data and screen potential matches for risk.",
-    ],
-    markdown=True,
-)
+enterprise_agent = None
+if api_key:
+    enterprise_agent = Agent(
+        model=OpenAIChat(id="gpt-4o"),
+        tools=[
+            StraleTools(
+                api_key=api_key,
+                enable_validate_iban=False,
+                enable_validate_email=False,
+                enable_lookup_company=True,
+                enable_check_sanctions=True,
+            )
+        ],
+        description="You are an enterprise risk and KYB (Know Your Business) analyst.",
+        instructions=[
+            "Use the lookup_company tool to find company registry details.",
+            "Use the check_sanctions tool to run sanctions screenings for people or organizations.",
+            "Summarize registration data and screen potential matches for risk.",
+        ],
+        markdown=True,
+    )
 
 # ---------------------------------------------------------------------------
 # Run Agents

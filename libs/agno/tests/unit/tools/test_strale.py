@@ -32,15 +32,27 @@ def test_init_with_api_key():
         mock_strale.assert_called_once_with(api_key="sk_test_key")
 
 
-def test_init_without_api_key():
-    """Test initialization without API key."""
+def test_init_without_api_key_paid():
+    """Test initialization without API key when paid capabilities are enabled."""
     with patch.dict("os.environ", clear=True):
         with pytest.raises(ValueError, match="STRALE_API_KEY not set"):
             StraleTools()
 
 
-def test_validate_iban(strale_tools):
-    """Test validate_iban tool."""
+def test_init_without_api_key_free_only():
+    """Test initialization without API key when only free capabilities are enabled."""
+    with patch.dict("os.environ", clear=True):
+        tools = StraleTools(
+            enable_lookup_company=False,
+            enable_check_sanctions=False,
+            all=False,
+        )
+        assert tools.api_key is None
+        assert tools.client is None
+
+
+def test_validate_iban_with_key(strale_tools):
+    """Test validate_iban tool when API key is present (uses SDK client)."""
     mock_response = Mock()
     mock_response.output = {"valid": True, "bank": "TestBank"}
     strale_tools.client.do = Mock(return_value=mock_response)
@@ -59,8 +71,39 @@ def test_validate_iban(strale_tools):
     assert "TestBank" in result
 
 
-def test_validate_email(strale_tools):
-    """Test validate_email tool."""
+def test_validate_iban_keyless():
+    """Test validate_iban tool when API key is missing (uses keyless HTTP fallback)."""
+    tools = StraleTools(
+        enable_lookup_company=False,
+        enable_check_sanctions=False,
+        api_key=None,
+    )
+    assert tools.client is None
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "result": {
+            "output": {"valid": True, "bank": "TestBankKeyless"}
+        }
+    }
+
+    with patch("httpx.post", return_value=mock_response) as mock_post:
+        result = tools.validate_iban("DE123456")
+
+        mock_post.assert_called_once_with(
+            "https://api.strale.io/v1/do",
+            json={
+                "capability_slug": "iban-validate",
+                "inputs": {"iban": "DE123456"},
+                "max_price_cents": 10,
+            }
+        )
+        assert "TestBankKeyless" in result
+
+
+def test_validate_email_with_key(strale_tools):
+    """Test validate_email tool when API key is present."""
     mock_response = Mock()
     mock_response.output = {"valid": True, "deliverable": True}
     strale_tools.client.do = Mock(return_value=mock_response)
@@ -76,6 +119,37 @@ def test_validate_email(strale_tools):
     assert req.max_price_cents == 10
 
     assert "deliverable" in result
+
+
+def test_validate_email_keyless():
+    """Test validate_email tool when API key is missing."""
+    tools = StraleTools(
+        enable_lookup_company=False,
+        enable_check_sanctions=False,
+        api_key=None,
+    )
+    assert tools.client is None
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "result": {
+            "output": {"valid": True, "deliverable": False}
+        }
+    }
+
+    with patch("httpx.post", return_value=mock_response) as mock_post:
+        result = tools.validate_email("test@example.com")
+
+        mock_post.assert_called_once_with(
+            "https://api.strale.io/v1/do",
+            json={
+                "capability_slug": "email-validate",
+                "inputs": {"email": "test@example.com"},
+                "max_price_cents": 10,
+            }
+        )
+        assert "deliverable" in result
 
 
 def test_lookup_company(strale_tools):

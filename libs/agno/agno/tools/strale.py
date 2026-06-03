@@ -21,15 +21,20 @@ class StraleTools(Toolkit):
         all: bool = False,
         **kwargs,
     ):
-        super().__init__(name="strale_tools")
-
         self.api_key = api_key or getenv("STRALE_API_KEY")
-        if not self.api_key:
+
+        # Check if paid capabilities are requested but API key is missing
+        paid_enabled = all or enable_lookup_company or enable_check_sanctions
+        if paid_enabled and not self.api_key:
             raise ValueError(
-                "STRALE_API_KEY not set. Please set the STRALE_API_KEY environment variable or pass api_key to StraleTools."
+                "STRALE_API_KEY not set. Please set the STRALE_API_KEY environment variable or pass api_key to StraleTools "
+                "to use paid capabilities (company lookup and sanctions screening)."
             )
 
-        self.client = Strale(api_key=self.api_key)
+        if self.api_key:
+            self.client = Strale(api_key=self.api_key)
+        else:
+            self.client = None
 
         tools: List[Any] = []
         if all or enable_validate_iban:
@@ -43,6 +48,38 @@ class StraleTools(Toolkit):
 
         super().__init__(name="strale_tools", tools=tools, **kwargs)
 
+    def _do_request(self, capability_slug: str, inputs: dict, max_price_cents: int) -> str:
+        if self.client:
+            try:
+                req = DoRequest(
+                    capability_slug=capability_slug,
+                    inputs=inputs,
+                    max_price_cents=max_price_cents,
+                )
+                result = self.client.do(req)
+                return json.dumps(result.output, indent=2)
+            except Exception as e:
+                return f"Error executing capability {capability_slug} via SDK: {e}"
+        else:
+            # Keyless fallback via direct HTTP API for free capabilities
+            try:
+                import httpx
+                response = httpx.post(
+                    "https://api.strale.io/v1/do",
+                    json={
+                        "capability_slug": capability_slug,
+                        "inputs": inputs,
+                        "max_price_cents": max_price_cents,
+                    }
+                )
+                if response.status_code == 200:
+                    data = response.json()
+                    return json.dumps(data.get("result", {}).get("output", {}), indent=2)
+                else:
+                    return f"Error executing capability {capability_slug}: HTTP {response.status_code} - {response.text}"
+            except Exception as e:
+                return f"Error executing capability {capability_slug} via HTTP fallback: {e}"
+
     def validate_iban(self, iban: str) -> str:
         """Validate an International Bank Account Number (IBAN) using Strale.
         This is a free tier capability.
@@ -53,16 +90,7 @@ class StraleTools(Toolkit):
         Returns:
             str: JSON response containing validation results, quality score, and audit details.
         """
-        try:
-            req = DoRequest(
-                capability_slug="iban-validate",
-                inputs={"iban": iban},
-                max_price_cents=10,
-            )
-            result = self.client.do(req)
-            return json.dumps(result.output, indent=2)
-        except Exception as e:
-            return f"Error validating IBAN: {e}"
+        return self._do_request("iban-validate", {"iban": iban}, 10)
 
     def validate_email(self, email: str) -> str:
         """Validate an email address structure and deliverability using Strale.
@@ -74,16 +102,7 @@ class StraleTools(Toolkit):
         Returns:
             str: JSON response containing validation results, quality score, and audit details.
         """
-        try:
-            req = DoRequest(
-                capability_slug="email-validate",
-                inputs={"email": email},
-                max_price_cents=10,
-            )
-            result = self.client.do(req)
-            return json.dumps(result.output, indent=2)
-        except Exception as e:
-            return f"Error validating email: {e}"
+        return self._do_request("email-validate", {"email": email}, 10)
 
     def lookup_company(self, company_name: str, country: Optional[str] = None) -> str:
         """Look up company registry details using Strale.
@@ -96,19 +115,10 @@ class StraleTools(Toolkit):
         Returns:
             str: JSON response containing company information and registry status.
         """
-        try:
-            inputs = {"company_name": company_name}
-            if country:
-                inputs["country"] = country
-            req = DoRequest(
-                capability_slug="company-search",
-                inputs=inputs,
-                max_price_cents=100,
-            )
-            result = self.client.do(req)
-            return json.dumps(result.output, indent=2)
-        except Exception as e:
-            return f"Error looking up company: {e}"
+        inputs = {"company_name": company_name}
+        if country:
+            inputs["country"] = country
+        return self._do_request("company-search", inputs, 100)
 
     def check_sanctions(self, name: str, country: Optional[str] = None) -> str:
         """Perform sanctions screening for a person or organization using Strale.
@@ -121,16 +131,7 @@ class StraleTools(Toolkit):
         Returns:
             str: JSON response containing sanctions screening match results and risk indicators.
         """
-        try:
-            inputs = {"name": name}
-            if country:
-                inputs["country"] = country
-            req = DoRequest(
-                capability_slug="sanctions-screening",
-                inputs=inputs,
-                max_price_cents=100,
-            )
-            result = self.client.do(req)
-            return json.dumps(result.output, indent=2)
-        except Exception as e:
-            return f"Error screening sanctions: {e}"
+        inputs = {"name": name}
+        if country:
+            inputs["country"] = country
+        return self._do_request("sanctions-screening", inputs, 100)
